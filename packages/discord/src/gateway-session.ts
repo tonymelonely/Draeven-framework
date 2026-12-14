@@ -1,6 +1,5 @@
 /* Draeven Discord: identify, resume, heartbeat, and ready */
 
-import type { GatewayConnection } from "./gateway-connection.js";
 import { readDiscordProfile, type DiscordProfile } from "./discord-user.js";
 import {
   createHeartbeatPayload,
@@ -27,6 +26,22 @@ export interface SessionResume {
 const READY_TIMEOUT_MS = 15_000;
 const MAX_RECOVER_ATTEMPTS = 8;
 
+export type GatewayPhase = "recovering" | "ready" | "failed";
+
+export interface GatewayRecoveryOptions {
+  attempts?: number;
+  delayMs?: (attempt: number) => number;
+}
+
+/* The socket surface GatewaySession needs. GatewayConnection already provides it. */
+export interface GatewaySocket {
+  connect(resumeUrl?: string): Promise<{ heartbeat_interval: number }>;
+  send(message: string): void;
+  close(): Promise<void>;
+  onMessage(handler: (message: string) => void): () => void;
+  onError(handler: (error: Error) => void): () => void;
+}
+
 export class GatewaySession {
   private sequence: number | null = null;
   private sessionId: string | undefined;
@@ -41,16 +56,43 @@ export class GatewaySession {
   private readySettled = false;
   private heartbeat: ReturnType<typeof setTimeout> | undefined;
   private heartbeatInterval = 0;
+  private heartbeatGeneration = 0;
+  private epoch = 0;
+  private listeningEpoch = -1;
+  private unbindMessage: (() => void) | undefined;
+  private unbindError: (() => void) | undefined;
   private resolveReady: ((ready: ReadyGateway) => void) | undefined;
   private rejectReady: ((error: Error) => void) | undefined;
+  private resolveAttempt: (() => void) | undefined;
+  private rejectAttempt: ((error: Error) => void) | undefined;
+  private resumeNext: boolean | undefined;
   private readonly dispatchHandlers = new Set<(payload: GatewayPayload) => void>();
+  private readonly phaseHandlers = new Set<(phase: GatewayPhase) => void>();
+  private readonly recovery: {
+    attempts: number;
+    delayMs: (attempt: number) => number;
+  };
 
   constructor(
-    private readonly connection: GatewayConnection,
+    private readonly connection: GatewaySocket,
     private readonly token: string,
     private readonly intents: number,
-    private presence: Presence | undefined = undefined
-  ) {}
+    private presence: Presence | undefined = undefined,
+    recovery?: GatewayRecoveryOptions
+  ) {
+    const attempts = recovery?.attempts ?? MAX_RECOVER_ATTEMPTS;
+
+    if (!Number.isInteger(attempts) || attempts < 1) {
+      throw new Error("[Draeven Discord] Recovery attempts must be a positive integer.");
+    }
+
+    this.recovery = {
+      attempts,
+      delayMs:
+        recovery?.delayMs ??
+        ((attempt: number) => Math.min(1000 * 2 ** attempt, 30_000)),
+    };
+  }
 
   setPresence(presence: Presence): void {
     this.presence = presence;
@@ -67,6 +109,11 @@ export class GatewaySession {
     return () => this.dispatchHandlers.delete(handler);
   }
 
+  onPhase(handler: (phase: GatewayPhase) => void): () => void {
+    this.phaseHandlers.add(handler);
+    return () => this.phaseHandlers.delete(handler);
+  }
+
   resumeState(): SessionResume | undefined {
     if (!this.sessionId) {
       return undefined;
@@ -81,21 +128,15 @@ export class GatewaySession {
 
   /* Connect, identify, and resolve when Discord sends Ready. */
   async run(): Promise<ReadyGateway> {
-    this.connection.onMessage((message) => {
-      this.receive(message);
-    });
-    this.connection.onError((error) => {
-      this.fail(error);
-    });
-
     try {
-      const hello = await this.connection.connect();
+      const hello = await this.openSocket();
       const ready = new Promise<ReadyGateway>((resolve, reject) => {
         this.resolveReady = resolve;
         this.rejectReady = reject;
       });
 
       this.heartbeatInterval = hello.heartbeat_interval;
+      this.listeningEpoch = this.epoch;
       this.connection.send(
         JSON.stringify(
           createIdentifyPayload(this.token, this.intents, this.presence)
@@ -121,34 +162,31 @@ export class GatewaySession {
 
   async close(): Promise<void> {
     this.stopping = true;
+    this.listeningEpoch = -1;
+    this.failAttempt(new Error("[Draeven Discord] Gateway stopped."));
     await this.shutdownSocket();
     this.closed = true;
   }
 
   private async shutdownSocket(): Promise<void> {
-    if (this.heartbeat !== undefined) {
-      clearTimeout(this.heartbeat);
-      this.heartbeat = undefined;
-    }
-
+    this.listeningEpoch = -1;
+    this.clearHeartbeat();
     await this.connection.close();
   }
 
   private scheduleHeartbeat(interval: number): void {
-    if (this.heartbeat !== undefined) {
-      clearTimeout(this.heartbeat);
-    }
-
+    this.clearHeartbeat();
+    const generation = this.heartbeatGeneration;
     const first = Math.floor(Math.random() * interval);
 
     const tick = () => {
-      if (this.closed || this.stopping) {
+      if (generation !== this.heartbeatGeneration || this.closed || this.stopping) {
         return;
       }
 
       this.beat();
 
-      if (this.closed || this.stopping) {
+      if (generation !== this.heartbeatGeneration || this.closed || this.stopping) {
         return;
       }
 
@@ -156,6 +194,41 @@ export class GatewaySession {
     };
 
     this.heartbeat = setTimeout(tick, first);
+  }
+
+  private clearHeartbeat(): void {
+    this.heartbeatGeneration += 1;
+
+    if (this.heartbeat !== undefined) {
+      clearTimeout(this.heartbeat);
+      this.heartbeat = undefined;
+    }
+  }
+
+  /* A new epoch retires handlers that still belong to the previous socket. */
+  private async openSocket(resumeUrl?: string): Promise<{ heartbeat_interval: number }> {
+    this.epoch += 1;
+    this.listeningEpoch = -1;
+    this.unbindMessage?.();
+    this.unbindError?.();
+
+    const epoch = this.epoch;
+    this.unbindMessage = this.connection.onMessage((message) => {
+      if (epoch !== this.epoch || epoch !== this.listeningEpoch || this.stopping) {
+        return;
+      }
+
+      this.receive(message);
+    });
+    this.unbindError = this.connection.onError((error) => {
+      if (epoch !== this.epoch || this.stopping) {
+        return;
+      }
+
+      this.fail(error);
+    });
+
+    return this.connection.connect(resumeUrl);
   }
 
   private beat(): void {
@@ -214,7 +287,7 @@ export class GatewaySession {
     }
 
     if (payload.op === 7) {
-      void this.recover(true);
+      this.requestRecover(Boolean(this.sessionId));
       return;
     }
 
@@ -225,7 +298,7 @@ export class GatewaySession {
         this.resumeUrl = undefined;
         this.sequence = null;
       }
-      void this.recover(canResume);
+      this.requestRecover(canResume);
       return;
     }
 
@@ -242,8 +315,7 @@ export class GatewaySession {
     }
 
     if (payload.t === "RESUMED") {
-      this.recovering = false;
-      this.failing = false;
+      this.markEstablished();
       return;
     }
 
@@ -264,8 +336,6 @@ export class GatewaySession {
     this.resumeUrl = ready.resumeUrl;
     this.applicationId = ready.applicationId;
     this.user = ready.user;
-    this.recovering = false;
-    this.failing = false;
 
     if (!this.readySettled) {
       this.readySettled = true;
@@ -274,10 +344,51 @@ export class GatewaySession {
         user: ready.user,
       });
     }
+
+    this.markEstablished();
+  }
+
+  private markEstablished(): void {
+    const recovering = this.recovering;
+    this.recovering = false;
+    this.failing = false;
+
+    if (!recovering) {
+      return;
+    }
+
+    this.succeedAttempt();
+
+    if (!this.stopping) {
+      this.emitPhase("ready");
+    }
+  }
+
+  private requestRecover(tryResume: boolean): void {
+    if (this.stopping) {
+      return;
+    }
+
+    if (this.recovering) {
+      this.resumeNext = tryResume;
+      this.failAttempt(new Error("[Draeven Discord] Gateway asked to reconnect."));
+      return;
+    }
+
+    void this.recover(tryResume);
   }
 
   private fail(error: Error): void {
-    if (this.stopping || this.failing) {
+    if (this.stopping) {
+      return;
+    }
+
+    if (this.recovering) {
+      this.failAttempt(error);
+      return;
+    }
+
+    if (this.failing) {
       return;
     }
 
@@ -294,6 +405,20 @@ export class GatewaySession {
     void this.recover(Boolean(this.sessionId));
   }
 
+  private succeedAttempt(): void {
+    const resolve = this.resolveAttempt;
+    this.resolveAttempt = undefined;
+    this.rejectAttempt = undefined;
+    resolve?.();
+  }
+
+  private failAttempt(error: Error): void {
+    const reject = this.rejectAttempt;
+    this.resolveAttempt = undefined;
+    this.rejectAttempt = undefined;
+    reject?.(error);
+  }
+
   private async recover(tryResume: boolean): Promise<void> {
     if (this.stopping || this.recovering) {
       return;
@@ -301,21 +426,36 @@ export class GatewaySession {
 
     this.recovering = true;
     this.failing = false;
+    this.emitPhase("recovering");
 
-    for (let attempt = 0; attempt < MAX_RECOVER_ATTEMPTS; attempt += 1) {
+    for (let attempt = 0; attempt < this.recovery.attempts; attempt += 1) {
       if (this.stopping) {
         return;
       }
 
       try {
         await this.shutdownSocket();
+
+        if (this.stopping) {
+          return;
+        }
+
         this.closed = false;
         this.acked = true;
-
-        const hello = await this.connection.connect(
+        const hello = await this.openSocket(
           tryResume && this.resumeUrl ? this.resumeUrl : undefined
         );
+
+        if (this.stopping) {
+          return;
+        }
+
         this.heartbeatInterval = hello.heartbeat_interval;
+        const established = new Promise<void>((resolve, reject) => {
+          this.resolveAttempt = resolve;
+          this.rejectAttempt = reject;
+        });
+        this.listeningEpoch = this.epoch;
 
         if (tryResume && this.sessionId) {
           this.connection.send(
@@ -333,24 +473,50 @@ export class GatewaySession {
         }
 
         this.scheduleHeartbeat(hello.heartbeat_interval);
-        this.recovering = false;
-        this.failing = false;
+        await established;
         return;
       } catch (error) {
-        const wait = Math.min(1000 * 2 ** attempt, 30_000);
+        if (this.stopping) {
+          return;
+        }
+
+        const wait = this.recovery.delayMs(attempt);
         console.error(
           `[Draeven Discord] Gateway recover failed (attempt ${attempt + 1}). Retrying in ${wait}ms.`,
           error
         );
-        await sleep(wait);
-        tryResume = false;
+
+        if (this.resumeNext !== undefined) {
+          tryResume = this.resumeNext;
+          this.resumeNext = undefined;
+        } else {
+          tryResume = false;
+        }
+
+        if (wait > 0) {
+          await sleep(wait);
+        }
       }
     }
 
     this.recovering = false;
-    console.error("[Draeven Discord] Gateway recover gave up.");
     this.stopping = true;
     this.closed = true;
+    this.listeningEpoch = -1;
+    this.clearHeartbeat();
+    console.error("[Draeven Discord] Gateway recover gave up.");
+    await this.connection.close();
+    this.emitPhase("failed");
+  }
+
+  private emitPhase(phase: GatewayPhase): void {
+    for (const handler of this.phaseHandlers) {
+      try {
+        handler(phase);
+      } catch (error) {
+        console.error("[Draeven Discord] Gateway phase handler failed.", error);
+      }
+    }
   }
 }
 

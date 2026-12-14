@@ -64,6 +64,8 @@ export type {
   StartOptions,
 } from "./bot.js";
 export { claimAlone, isAlive, killPid, listSiblingPids } from "./alone.js";
+export { onShutdown } from "./console-stop.js";
+export type { ConsoleMode } from "./console-stop.js";
 export type { AloneLock, AloneOptions } from "./alone.js";
 export {
   album,
@@ -216,6 +218,11 @@ export type {
   UserRef,
 } from "./lookup.js";
 export { readConfig, resolveCommandsFolder } from "./config.js";
+export type {
+  ChannelOverwrite,
+  CreateChannelOptions,
+  CreatedChannel,
+} from "./actions.js";
 export type { DraevenConfig, ResolvedConfig } from "./config.js";
 export { loadCommands } from "./load-commands.js";
 export type { LoadableCommand } from "./load-commands.js";

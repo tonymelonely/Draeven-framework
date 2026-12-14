@@ -302,3 +302,46 @@ test("rejects invalid Gateway session limits", async () => {
     "invalid Gateway session limits."
   );
 });
+
+test("adds a role, unbans, and creates a channel", async () => {
+  const fetchMock = vi
+    .fn()
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    .mockResolvedValueOnce(
+      new Response(JSON.stringify({ id: "55", name: "ticket-ada" }), { status: 200 })
+    )
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }));
+  vi.stubGlobal("fetch", fetchMock);
+
+  const client = new DiscordRestClient("test-token");
+  await client.addMemberRole("guild", "user", "role", "welcome");
+  await client.unbanMember("guild", "user", "appeal");
+  const created = await client.createGuildChannel("guild", {
+    name: "ticket-ada",
+    parentId: "cat",
+    overwrites: [{ id: "guild", type: 0, deny: "1024" }],
+    reason: "ticket",
+  });
+  await client.editChannelOverwrite("55", { id: "user", type: 1, allow: "1024" });
+  await client.deleteChannel("55", "closed");
+
+  expect(created).toEqual({ id: "55", name: "ticket-ada" });
+  expect(fetchMock.mock.calls[0]?.[0]).toBe(
+    "https://discord.com/api/v10/guilds/guild/members/user/roles/role"
+  );
+  expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ method: "PUT" });
+  expect(fetchMock.mock.calls[1]?.[0]).toBe("https://discord.com/api/v10/guilds/guild/bans/user");
+  expect(fetchMock.mock.calls[1]?.[1]).toMatchObject({ method: "DELETE" });
+  expect(fetchMock.mock.calls[2]?.[1]).toMatchObject({ method: "POST" });
+  expect(JSON.parse(String(fetchMock.mock.calls[2]?.[1].body))).toMatchObject({
+    name: "ticket-ada",
+    type: 0,
+    parent_id: "cat",
+  });
+  expect(fetchMock.mock.calls[3]?.[0]).toBe(
+    "https://discord.com/api/v10/channels/55/permissions/user"
+  );
+  expect(fetchMock.mock.calls[4]?.[1]).toMatchObject({ method: "DELETE" });
+});

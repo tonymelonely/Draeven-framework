@@ -10,11 +10,25 @@ All notable changes to Draeven packages are documented here.
 - GitHub Actions CI (build, typecheck, test on Node 20 and 22)
 - `@draeven/bridge` documentation and unit tests
 - Golden-path + known-limits docs, smoke checklist, DX issue templates
+- Interactive console command `stop` (full line, case-insensitive) for graceful shutdown on a TTY
+- Shared shutdown path for `stop`, Ctrl+C (`SIGINT`), and `SIGTERM`, including Draeven Desk / bridge HTTP, SSE, and keep-alive sockets
+- `Start({ console: false })` opt-out when a host owns stdin
+- `onShutdown()` so Desk/Bridge cleanup joins that same path without a second stdin listener
+- Guild role add/remove, unban, channel create, permission overwrite, and channel delete on the Discord client and on `ctx`
+- `Bot` id plus `sendFile`, `history`, and the same moderation helpers for gateway handlers
+
+### Changed
+
+- `create-draeven` accepts both `npm create draeven@latest my-bot` and `draeven init my-bot`
+- Scaffold docs, package READMEs, and the site describe the same commands, generated files, and per-package versions
+- Draeven Desk is the product name. `--with-dashboard` and `DASHBOARD` stay the technical names
+- `intentsFor()` (event names) and `intentBits()` (intent names) are documented as different helpers
 
 ### Fixed
 
 - `@draeven/discord` README now shows `new DiscordClient` + `start()` (not a non-existent `connect`)
 - Console `stop` no longer hangs on open SSE / keep-alive sockets in the bridge desk
+- Short `npm create draeven@latest my-bot` is no longer rejected as an unknown command
 
 ## 0.1.10 — 2026-11-22
 

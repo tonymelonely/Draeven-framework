@@ -20,14 +20,24 @@ if (buildCode !== 0) {
 const watch = run("pnpm exec tsc -p tsconfig.json -w --preserveWatchOutput");
 const bot = spawn(process.execPath, ["dist/main.js"], { stdio: "inherit" });
 
-function stop(code = 0) {
+let stopping = false;
+
+function shutdownChildren() {
   watch.kill();
-  bot.kill();
-  process.exit(code);
+  if (bot.exitCode === null) {
+    bot.kill("SIGINT");
+  }
 }
 
-process.once("SIGINT", () => stop(0));
-process.once("SIGTERM", () => stop(0));
+process.once("SIGINT", () => {
+  stopping = true;
+  shutdownChildren();
+});
+process.once("SIGTERM", () => {
+  stopping = true;
+  shutdownChildren();
+});
 
 const [botCode] = await once(bot, "exit");
-stop(botCode ?? 0);
+watch.kill();
+process.exit(stopping ? 0 : (botCode ?? 0));

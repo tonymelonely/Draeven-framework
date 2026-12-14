@@ -4,24 +4,109 @@
 import { mkdir, writeFile, access } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-const args = process.argv.slice(2);
-const command = args[0] ?? "init";
+const RESERVED = new Set([
+  "help",
+  "version",
+  "start",
+  "dev",
+  "desk",
+  "build",
+  "test",
+  "create",
+  "add",
+  "run",
+]);
 
-if (command !== "init") {
-  console.error(
-    "[Draeven] Usage: draeven init [folder] [--commands <path>] [--events <path>] [--with-dashboard]"
-  );
-  process.exit(1);
+function usageText(): string {
+  return `[Draeven] Usage:
+  draeven [folder] [--commands <path>] [--events <path>] [--with-dashboard]
+  draeven init [folder] [--commands <path>] [--events <path>] [--with-dashboard]
+
+  npm create draeven@latest my-bot
+  npm create draeven@latest my-bot -- --with-dashboard
+  npm create draeven@latest -- init my-bot`;
 }
 
-const folderFlag = flagValue(args, "--commands") ?? "./src/commands";
-const eventsFlag = flagValue(args, "--events") ?? "./src/events";
-const withDashboard = args.includes("--with-dashboard");
-const pathFlags = new Set(["--commands", "--events"]);
-const targetArg = args.find(
-  (arg, index) => index > 0 && !arg.startsWith("--") && !pathFlags.has(args[index - 1] ?? "")
-);
-const root = resolve(process.cwd(), targetArg ?? ".");
+function parseInvocation(
+  argv: readonly string[]
+):
+  | { ok: true; folder?: string; commands?: string; events?: string; dashboard: boolean }
+  | { ok: false; help: boolean } {
+  if (argv.includes("--help") || argv.includes("-h")) {
+    return { ok: false, help: true };
+  }
+
+  let rest = argv;
+  const head = rest[0];
+
+  if (head === "init") {
+    rest = rest.slice(1);
+  } else if (head && RESERVED.has(head)) {
+    return { ok: false, help: false };
+  }
+
+  const positionals: string[] = [];
+  let commands: string | undefined;
+  let events: string | undefined;
+  let dashboard = false;
+
+  for (let index = 0; index < rest.length; index += 1) {
+    const arg = rest[index] ?? "";
+
+    if (arg === "--with-dashboard") {
+      dashboard = true;
+      continue;
+    }
+
+    if (arg === "--commands" || arg === "--events") {
+      const value = rest[index + 1];
+
+      if (!value || value.startsWith("--")) {
+        return { ok: false, help: false };
+      }
+
+      if (arg === "--commands") {
+        commands = value;
+      } else {
+        events = value;
+      }
+
+      index += 1;
+      continue;
+    }
+
+    if (arg.startsWith("-")) {
+      return { ok: false, help: false };
+    }
+
+    positionals.push(arg);
+  }
+
+  if (positionals.length > 1) {
+    return { ok: false, help: false };
+  }
+
+  return {
+    ok: true,
+    ...(positionals[0] ? { folder: positionals[0] } : {}),
+    ...(commands ? { commands } : {}),
+    ...(events ? { events } : {}),
+    dashboard,
+  };
+}
+
+const parsed = parseInvocation(process.argv.slice(2));
+
+if (!parsed.ok) {
+  const write = parsed.help ? console.log : console.error;
+  write(usageText());
+  process.exit(parsed.help ? 0 : 1);
+}
+
+const folderFlag = parsed.commands ?? "./src/commands";
+const eventsFlag = parsed.events ?? "./src/events";
+const withDashboard = parsed.dashboard;
+const root = resolve(process.cwd(), parsed.folder ?? ".");
 
 await initProject(root, folderFlag, eventsFlag, withDashboard);
 
@@ -179,7 +264,7 @@ async function initProject(
     await mkdir(join(root, "scripts"), { recursive: true });
     await writeFile(
       devScriptPath,
-      `#!/usr/bin/env node\n/* Run tsc -w and the bot together for Draeven hot-reload. */\n\nimport { spawn } from "node:child_process";\nimport { once } from "node:events";\n\nconst shell = process.platform === "win32";\n\nfunction run(command) {\n  return spawn(command, { stdio: "inherit", shell });\n}\n\nconst build = run("pnpm build");\nconst [buildCode] = await once(build, "exit");\n\nif (buildCode !== 0) {\n  process.exit(buildCode ?? 1);\n}\n\nconst watch = run("pnpm exec tsc -p tsconfig.json -w --preserveWatchOutput");\nconst bot = spawn(process.execPath, ["dist/main.js"], { stdio: "inherit" });\n\nfunction stop(code = 0) {\n  watch.kill();\n  bot.kill();\n  process.exit(code);\n}\n\nprocess.once("SIGINT", () => stop(0));\nprocess.once("SIGTERM", () => stop(0));\n\nconst [botCode] = await once(bot, "exit");\nstop(botCode ?? 0);\n`
+      `#!/usr/bin/env node\n/* Run tsc -w and the bot together for Draeven hot-reload. */\n\nimport { spawn } from "node:child_process";\nimport { once } from "node:events";\n\nconst shell = process.platform === "win32";\n\nfunction run(command) {\n  return spawn(command, { stdio: "inherit", shell });\n}\n\nconst build = run("pnpm build");\nconst [buildCode] = await once(build, "exit");\n\nif (buildCode !== 0) {\n  process.exit(buildCode ?? 1);\n}\n\nconst watch = run("pnpm exec tsc -p tsconfig.json -w --preserveWatchOutput");\nconst bot = spawn(process.execPath, ["dist/main.js"], { stdio: "inherit" });\n\nlet stopping = false;\n\nfunction shutdownChildren() {\n  watch.kill();\n  if (bot.exitCode === null) {\n    bot.kill("SIGINT");\n  }\n}\n\nprocess.once("SIGINT", () => {\n  stopping = true;\n  shutdownChildren();\n});\nprocess.once("SIGTERM", () => {\n  stopping = true;\n  shutdownChildren();\n});\n\nconst [botCode] = await once(bot, "exit");\nwatch.kill();\nprocess.exit(stopping ? 0 : (botCode ?? 0));\n`
     );
   }
 
@@ -333,6 +418,8 @@ pnpm start
 
 Dev with hot-reload: \`pnpm dev\`.
 
+In an interactive terminal, type \`stop\` and press Enter to shut down. Ctrl+C does the same. A process manager should send SIGTERM. Non-interactive hosts do not need stdin; pass \`console: false\` to \`Start()\` when the host owns it.
+
 See [Draeven](https://github.com/tonymelonely/Draeven-framework) for docs.
 `;
 }
@@ -347,9 +434,11 @@ pnpm install
 pnpm start
 \`\`\`
 
-Dashboard modes (\`DASHBOARD\`): \`embedded\` (default), \`off\`, \`bridge\`, or \`desk\` (\`pnpm desk\`).
+Draeven Desk is the optional operations UI delivered by \`@draeven/bridge\`. The scaffold flag is \`--with-dashboard\`, and the env name is \`DASHBOARD\`. Modes: \`embedded\` (default), \`off\`, \`bridge\`, or \`desk\` (\`pnpm desk\`).
 
 Dev with hot-reload: \`pnpm dev\`.
+
+In an interactive terminal, type \`stop\` and press Enter. Ctrl+C and SIGTERM use the same shutdown. Non-interactive hosts can pass \`console: false\` to \`Start()\`.
 
 See [@draeven/bridge](https://www.npmjs.com/package/@draeven/bridge) and the [framework README](https://github.com/tonymelonely/Draeven-framework).
 `;
@@ -513,30 +602,6 @@ if (mode === "embedded") {
 
 console.log(\`[Draeven] Ready with \${bot.commands.length} commands.\`);
 
-let stopping = false;
-
-async function stop(): Promise<void> {
-  if (stopping) return;
-  stopping = true;
-  console.log("[Draeven] Stopping…");
-  const force = setTimeout(() => process.exit(0), 4000);
-  force.unref();
-  try {
-    await dashboard?.stop();
-    await bot.stop();
-  } finally {
-    clearTimeout(force);
-    process.exit(0);
-  }
-}
-
-process.once("SIGINT", () => {
-  void stop();
-});
-process.once("SIGTERM", () => {
-  void stop();
-});
-
 ${loadEnvHelper()}`;
 }
 
@@ -563,39 +628,7 @@ const desk = await startDesk({
 
 console.log(\`[Draeven] Desk UI \${desk.url}\`);
 
-let stopping = false;
-
-async function stop(): Promise<void> {
-  if (stopping) return;
-  stopping = true;
-  console.log("[Draeven] Stopping desk…");
-  const force = setTimeout(() => process.exit(0), 4000);
-  force.unref();
-  try {
-    await desk.stop();
-  } finally {
-    clearTimeout(force);
-    process.exit(0);
-  }
-}
-
-process.once("SIGINT", () => {
-  void stop();
-});
-process.once("SIGTERM", () => {
-  void stop();
-});
-
 ${loadEnvHelper()}`;
-}
-
-function flagValue(args: string[], name: string): string | undefined {
-  const index = args.indexOf(name);
-  if (index === -1) {
-    return undefined;
-  }
-
-  return args[index + 1];
 }
 
 async function exists(path: string): Promise<boolean> {

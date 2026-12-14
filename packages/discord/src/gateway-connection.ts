@@ -59,6 +59,11 @@ export class GatewayConnection {
             resolveHello = resolve;
             rejectHello = reject;
         });
+        /*
+         * A refused socket rejects both the connect attempt and this wait.
+         * Handle the duplicate rejection here so recovery can fail cleanly.
+         */
+        helloPromise.catch(() => undefined);
 
         let helloReceived = false;
         /* Handle Hello and forward Gateway messages */

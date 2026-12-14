@@ -170,7 +170,7 @@ test("reads a button press and a submitted form", () => {
       token: "token",
       channel_id: "99",
       message: { id: "msg-1" },
-      member: { user: { id: "5", username: "tony" } },
+      member: { user: { id: "5", username: "tony" }, roles: ["9"] },
       data: { custom_id: "yes", component_type: 2 },
     })
   ).toEqual({
@@ -184,6 +184,7 @@ test("reads a button press and a submitted form", () => {
     fields: {},
     channelId: "99",
     messageId: "msg-1",
+    roleIds: ["9"],
   });
 
   expect(

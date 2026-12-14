@@ -2,10 +2,38 @@
 
 import type { ChannelRef, UserRef } from "./lookup.js";
 
+export interface ChannelOverwrite {
+  id: string;
+  /** 0 is a role. 1 is a member. */
+  type: 0 | 1;
+  allow?: string;
+  deny?: string;
+}
+
+export interface CreateChannelOptions {
+  name: string;
+  kind?: "text" | "category";
+  parentId?: string;
+  topic?: string;
+  overwrites?: readonly ChannelOverwrite[];
+  reason?: string;
+}
+
+export interface CreatedChannel {
+  id: string;
+  name: string;
+}
+
 export interface ModActions {
   timeout(user: UserRef | string, seconds: number, reason?: string): Promise<void>;
   kick(user: UserRef | string, reason?: string): Promise<void>;
   ban(user: UserRef | string, options?: { seconds?: number; reason?: string }): Promise<void>;
+  unban(user: UserRef | string, reason?: string): Promise<void>;
+  addRole(user: UserRef | string, roleId: string, reason?: string): Promise<void>;
+  removeRole(user: UserRef | string, roleId: string, reason?: string): Promise<void>;
+  createChannel(options: CreateChannelOptions): Promise<CreatedChannel>;
+  setOverwrite(channel: ChannelRef | string, overwrite: ChannelOverwrite, reason?: string): Promise<void>;
+  deleteChannel(channel: ChannelRef | string, reason?: string): Promise<void>;
   moveVoice(user: UserRef | string, channel: ChannelRef | string | null): Promise<void>;
   /** Delete up to 100 recent messages. Returns how many were requested. */
   purge(channel: ChannelRef | string, count: number): Promise<number>;
@@ -25,6 +53,16 @@ export interface ActionConnection {
     userId: string,
     options?: { seconds?: number; reason?: string }
   ): Promise<void>;
+  unbanMember?(guildId: string, userId: string, reason?: string): Promise<void>;
+  addMemberRole?(guildId: string, userId: string, roleId: string, reason?: string): Promise<void>;
+  removeMemberRole?(guildId: string, userId: string, roleId: string, reason?: string): Promise<void>;
+  createGuildChannel?(guildId: string, options: CreateChannelOptions): Promise<CreatedChannel>;
+  editChannelOverwrite?(
+    channelId: string,
+    overwrite: ChannelOverwrite,
+    reason?: string
+  ): Promise<void>;
+  deleteChannel?(channelId: string, reason?: string): Promise<void>;
   moveMemberVoice?(guildId: string, userId: string, channelId: string | null): Promise<void>;
   listRecentMessageIds?(channelId: string, limit: number): Promise<string[]>;
   purgeMessages?(channelId: string, messageIds: readonly string[]): Promise<void>;
@@ -74,6 +112,56 @@ export function createActions(
       }
 
       await client.banMember(guildId, idOf(user), options);
+    },
+    async unban(user, reason) {
+      needGuild(guildId, "unban members");
+
+      if (!client.unbanMember) {
+        throw new Error("[Draeven] This connection cannot unban members.");
+      }
+
+      await client.unbanMember(guildId, idOf(user), reason);
+    },
+    async addRole(user, roleId, reason) {
+      needGuild(guildId, "edit roles");
+
+      if (!client.addMemberRole) {
+        throw new Error("[Draeven] This connection cannot edit roles.");
+      }
+
+      await client.addMemberRole(guildId, idOf(user), idOf(roleId), reason);
+    },
+    async removeRole(user, roleId, reason) {
+      needGuild(guildId, "edit roles");
+
+      if (!client.removeMemberRole) {
+        throw new Error("[Draeven] This connection cannot edit roles.");
+      }
+
+      await client.removeMemberRole(guildId, idOf(user), idOf(roleId), reason);
+    },
+    async createChannel(options) {
+      needGuild(guildId, "create channels");
+
+      if (!client.createGuildChannel) {
+        throw new Error("[Draeven] This connection cannot create channels.");
+      }
+
+      return client.createGuildChannel(guildId, options);
+    },
+    async setOverwrite(channel, overwrite, reason) {
+      if (!client.editChannelOverwrite) {
+        throw new Error("[Draeven] This connection cannot edit channel permissions.");
+      }
+
+      await client.editChannelOverwrite(idOf(channel), overwrite, reason);
+    },
+    async deleteChannel(channel, reason) {
+      if (!client.deleteChannel) {
+        throw new Error("[Draeven] This connection cannot delete channels.");
+      }
+
+      await client.deleteChannel(idOf(channel), reason);
     },
     async moveVoice(user, channel) {
       needGuild(guildId, "move voice members");

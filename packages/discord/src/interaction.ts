@@ -393,6 +393,8 @@ export interface IncomingUse {
   /** Host message id when Discord attached `message` (component presses). */
   messageId?: string;
   locale?: string;
+  /** Role ids on the pressing member, when Discord sent them. */
+  roleIds?: string[];
 }
 
 /* A button, a menu, or a submitted form. Undefined for anything else. */
@@ -441,6 +443,7 @@ export function readIncomingUse(value: unknown): IncomingUse | undefined {
   const messageId = readAttachedMessageId(value);
 
   const locale = stringField(value, "locale");
+  const roleIds = readPressRoleIds(value);
 
   return {
     id: value.id,
@@ -455,7 +458,20 @@ export function readIncomingUse(value: unknown): IncomingUse | undefined {
     ...(channelId ? { channelId } : {}),
     ...(messageId ? { messageId } : {}),
     ...(locale ? { locale } : {}),
+    ...(roleIds.length > 0 ? { roleIds } : {}),
   };
+}
+
+function readPressRoleIds(value: object): string[] {
+  if (!("member" in value) || typeof value.member !== "object" || value.member === null) {
+    return [];
+  }
+
+  if (!("roles" in value.member) || !Array.isArray(value.member.roles)) {
+    return [];
+  }
+
+  return value.member.roles.filter((id): id is string => typeof id === "string" && id.length > 0);
 }
 
 function readAttachedMessageId(value: object): string | undefined {

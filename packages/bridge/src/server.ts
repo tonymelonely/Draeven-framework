@@ -4,7 +4,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { readFile } from "node:fs/promises";
 import { extname, join } from "node:path";
 import type { Bot, BotSyncState, GatewayEventName, LoadableCommand } from "@draeven/core";
-import { isCommand } from "@draeven/core";
+import { isCommand, onShutdown } from "@draeven/core";
 import {
   beginOAuth,
   clearSessionCookie,
@@ -587,19 +587,28 @@ export async function startDashboard(options: DashboardOptions): Promise<Dashboa
   });
 
   const publicHost = host === "0.0.0.0" ? "127.0.0.1" : host;
-  return {
+  let stopped = false;
+  const handle = {
     url: `${scheme}://${publicHost}:${port}/`,
     kind,
     get settings() {
       return settings;
     },
     async stop() {
+      if (stopped) {
+        return;
+      }
+
+      stopped = true;
+      unregister();
       for (const stop of unsubs) stop();
       listeners.clear();
       await closeHttpServer(server, openStreams);
       openStreams.clear();
     },
   };
+  const unregister = onShutdown(() => handle.stop());
+  return handle;
 }
 
 function requireAccess(

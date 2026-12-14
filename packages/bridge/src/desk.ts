@@ -13,6 +13,7 @@ import {
   readAuthConfig,
   setSessionCookie,
 } from "./auth.js";
+import { onShutdown } from "@draeven/core";
 import { closeHttpServer } from "./close-server.js";
 import {
   clientIp,
@@ -270,9 +271,16 @@ export async function startDesk(options: DeskOptions): Promise<DeskHandle> {
     server.listen(port, host, () => resolve());
   });
 
-  return {
+  let stopped = false;
+  const handle = {
     url: `${scheme}://${host}:${port}/`,
     async stop() {
+      if (stopped) {
+        return;
+      }
+
+      stopped = true;
+      unregister();
       for (const controller of abortControllers) {
         controller.abort();
       }
@@ -281,6 +289,8 @@ export async function startDesk(options: DeskOptions): Promise<DeskHandle> {
       openStreams.clear();
     },
   };
+  const unregister = onShutdown(() => handle.stop());
+  return handle;
 }
 
 function json(res: ServerResponse, status: number, body: unknown): void {

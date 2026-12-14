@@ -19,7 +19,8 @@ pnpm start
 ```
 
 4. In Discord, run `/ping` — you should get `pong`.
-5. Edit `src/commands/ping.ts`, save, keep `pnpm dev` running for hot-reload.
+5. In that terminal, type `stop` and press Enter. Ctrl+C and `SIGTERM` shut down the same way. A non-interactive host (PM2, systemd, CI) does not read stdin; send `SIGTERM`, or pass `console: false` when the host owns stdin.
+6. Edit `src/commands/ping.ts`, save, keep `pnpm dev` running for hot-reload.
 
 With the optional desk UI:
 
@@ -29,14 +30,16 @@ npm create draeven@latest my-bot -- --with-dashboard
 
 See [Dashboard / desk](#dashboard--desk) and [`@draeven/bridge`](packages/bridge/README.md).
 
-`draeven init` writes `draeven.config.js`, a `ping` command, a short `README.md`, and a small `Start` entry.
+The same scaffold with an explicit subcommand: `npm create draeven@latest -- init my-bot`, or `npx create-draeven init my-bot`.
+
+`init` writes `draeven.config.js`, `src/main.ts`, `src/commands` (`ping`, `later`, `letters`), `src/events` (`ready`, `letters`), `scripts/dev.mjs`, `tsconfig.json`, `.gitignore`, `.env.example`, and a short `README.md`. It does not overwrite a file that is already there. Node.js 20+ is required. This is a beta.
 
 ## Known limits (beta)
 
 - **Not discord.js** — custom gateway/REST. Do not mix discord.js clients in the same process expecting shared state.
 - **Node ≥ 20** required on all packages.
 - **Guild sync** — set `DISCORD_GUILD_ID` while developing so slash commands appear quickly; omit it for global commands (slower propagation).
-- **Desk / bridge** is an ops console for *your* bot, not a multi-tenant host.
+- **Draeven Desk** is the optional operations UI delivered by `@draeven/bridge`. It manages the bot you run, not a multi-tenant host. The scaffold flag is `--with-dashboard`. The env name is `DASHBOARD`.
 - **Beta** — APIs are usable but may still shift; prefer filing DX feedback over workarounds when something feels sharp.
 
 ## Write a command
@@ -106,14 +109,21 @@ return reply("Done.");
 
 ## Events and intents
 
-Gateway events are camelCase (`memberJoin`, `messageEdit`, `voiceUpdate`, …). Pass the intents Discord requires for each.
+Gateway events are camelCase (`memberJoin`, `messageEdit`, `voiceUpdate`, …).
+
+- `intentsFor(...events)` picks gateway intents from Draeven event names.
+- `intentBits(...intents)` ORs intent names directly (`guilds`, `guildMembers`, …).
+
+`memberJoin`, `message` (content), and `presenceUpdate` need privileged intents in the Developer Portal as well as in code.
 
 ```ts
-import { Start, intentBits } from "@draeven/core";
+import { Start, intentBits, intentsFor } from "@draeven/core";
 
 await Start({
   token,
-  intents: intentBits("guilds", "guildMembers", "guildMessages", "messageContent"),
+  intents: intentsFor("memberJoin", "message"),
+  // or, when you already know the flags:
+  // intents: intentBits("guilds", "guildMembers", "guildMessages", "messageContent"),
   events: {
     ready: () => console.log("online"),
     memberJoin: (member) => console.log(member.name),
@@ -264,9 +274,9 @@ await Start({
 });
 ```
 
-## Dashboard / desk
+## Draeven Desk
 
-Optional ops UI via [`@draeven/bridge`](https://www.npmjs.com/package/@draeven/bridge). Modes (`DASHBOARD`):
+Draeven Desk is the optional operations UI delivered by [`@draeven/bridge`](https://www.npmjs.com/package/@draeven/bridge). `--with-dashboard` and `DASHBOARD` are the technical names for that UI. Modes:
 
 | Mode | Meaning |
 |------|---------|
@@ -295,10 +305,10 @@ if (mode === "embedded") {
 
 | Package | Role |
 |---------|------|
-| `@draeven/core` | Commands, options, embeds, pieces, Start |
-| `@draeven/discord` | Gateway + REST client |
-| `@draeven/bridge` | Embedded desk, remote bridge API, desk UI |
-| `create-draeven` | Project scaffold (`draeven init`, `--with-dashboard`) |
+| `@draeven/core` | Framework and bot API (`Start`, commands, events). Current package `0.1.9` |
+| `@draeven/discord` | Gateway and REST. Current package `0.1.5` |
+| `@draeven/bridge` | HTTP API and UI behind Draeven Desk. Current package `0.1.0` |
+| `create-draeven` | Project scaffold. Current package `0.1.10` |
 
 ## Feedback
 

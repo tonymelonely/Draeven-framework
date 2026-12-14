@@ -102,10 +102,20 @@ export interface DiscordClientOptions {
   intents?: number;
   gatewayUrlOverride?: string;
   allowInsecureForTests?: boolean;
+  /**
+   * Recovery limits. Production uses 8 attempts and exponential backoff
+   * capped at 30 seconds. Tests pass a shorter policy so a dead gateway
+   * can reach `failed` without waiting on that backoff.
+   */
+  recovery?: {
+    attempts?: number;
+    delayMs?: (attempt: number) => number;
+  };
 }
 
 export type DiscordClientStatus =
   | "stopped"
+  | "initializing"
   | "connecting"
   | "ready"
   | "recovering"
@@ -135,6 +145,7 @@ export class DiscordClient {
   private readonly useHandlers = new Set<UseHandler>();
   private readonly dispatchHandlers = new Set<DispatchHandler>();
   private readonly eventHandlers = new Map<GatewayEventName, Set<EventHandler<GatewayEventName>>>();
+  private readonly statusHandlers = new Set<(status: DiscordClientStatus) => void>();
 
   constructor(private readonly options: DiscordClientOptions) {}
 
@@ -142,19 +153,33 @@ export class DiscordClient {
     return this.status;
   }
 
+  /* Fires after every status change, including ones that pass too quickly to poll. */
+  onStatus(handler: (status: DiscordClientStatus) => void): () => void {
+    this.statusHandlers.add(handler);
+    return () => this.statusHandlers.delete(handler);
+  }
+
   /* Start the gateway and wait until Discord is ready. */
   async start(): Promise<void> {
-    if (this.starting || this.status === "connecting" || this.status === "ready") {
+    if (
+      this.starting ||
+      this.status === "initializing" ||
+      this.status === "connecting" ||
+      this.status === "ready" ||
+      this.status === "recovering"
+    ) {
       throw new Error("[Draeven Discord] The client is already starting or running.");
     }
 
+    this.setStatus("initializing");
+
     if (!this.options.token.trim()) {
-      this.status = "failed";
+      this.setStatus("failed");
       throw new Error("[Draeven Discord] A token is required.");
     }
 
     this.starting = true;
-    this.status = "connecting";
+    this.setStatus("connecting");
 
     const connection = new GatewayConnection({
       token: this.options.token.trim(),
@@ -165,19 +190,49 @@ export class DiscordClient {
       connection,
       this.options.token.trim(),
       this.options.intents ?? 0,
-      this.options.presence
+      this.options.presence,
+      this.options.recovery
     );
     this.session = session;
     session.onDispatch((payload) => {
       this.dispatch(payload);
     });
+    session.onPhase((phase) => {
+      if (this.session !== session || this.status === "stopped") {
+        return;
+      }
+
+      if (phase === "recovering") {
+        this.setStatus("recovering");
+        return;
+      }
+
+      if (phase === "ready") {
+        this.setStatus("ready");
+        return;
+      }
+
+      this.readyState = null;
+      this.setStatus("failed");
+    });
 
     try {
       this.readyState = await session.run();
-      this.status = "ready";
+
+      if (this.status === "stopped") {
+        return;
+      }
+
+      this.setStatus("ready");
     } catch (error) {
-      this.status = "failed";
-      this.session = null;
+      if (this.session === session) {
+        this.session = null;
+      }
+
+      if (this.status !== "stopped") {
+        this.setStatus("failed");
+      }
+
       throw error;
     } finally {
       this.starting = false;
@@ -193,10 +248,26 @@ export class DiscordClient {
     const session = this.session;
     this.session = null;
     this.readyState = null;
-    this.status = "stopped";
+    this.setStatus("stopped");
 
     if (session) {
       await session.close();
+    }
+  }
+
+  private setStatus(status: DiscordClientStatus): void {
+    if (this.status === status) {
+      return;
+    }
+
+    this.status = status;
+
+    for (const handler of this.statusHandlers) {
+      try {
+        handler(status);
+      } catch (error) {
+        console.error("[Draeven Discord] Status handler failed.", error);
+      }
     }
   }
 
@@ -373,6 +444,59 @@ export class DiscordClient {
     options?: { seconds?: number; reason?: string }
   ): Promise<void> {
     await this.restClient().banMember(guildId, userId, options);
+  }
+
+  async unbanMember(guildId: string, userId: string, reason?: string): Promise<void> {
+    await this.restClient().unbanMember(guildId, userId, reason);
+  }
+
+  async addMemberRole(
+    guildId: string,
+    userId: string,
+    roleId: string,
+    reason?: string
+  ): Promise<void> {
+    await this.restClient().addMemberRole(guildId, userId, roleId, reason);
+  }
+
+  async removeMemberRole(
+    guildId: string,
+    userId: string,
+    roleId: string,
+    reason?: string
+  ): Promise<void> {
+    await this.restClient().removeMemberRole(guildId, userId, roleId, reason);
+  }
+
+  async createGuildChannel(
+    guildId: string,
+    options: {
+      name: string;
+      kind?: "text" | "category";
+      parentId?: string;
+      topic?: string;
+      overwrites?: readonly {
+        id: string;
+        type: 0 | 1;
+        allow?: string;
+        deny?: string;
+      }[];
+      reason?: string;
+    }
+  ): Promise<{ id: string; name: string }> {
+    return this.restClient().createGuildChannel(guildId, options);
+  }
+
+  async editChannelOverwrite(
+    channelId: string,
+    overwrite: { id: string; type: 0 | 1; allow?: string; deny?: string },
+    reason?: string
+  ): Promise<void> {
+    await this.restClient().editChannelOverwrite(channelId, overwrite, reason);
+  }
+
+  async deleteChannel(channelId: string, reason?: string): Promise<void> {
+    await this.restClient().deleteChannel(channelId, reason);
   }
 
   async moveMemberVoice(

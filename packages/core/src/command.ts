@@ -1,5 +1,6 @@
 /* Draeven Core: commands a bot author writes */
 
+import type { ChannelOverwrite, CreateChannelOptions, CreatedChannel } from "./actions.js";
 import { isCanvas, type Canvas } from "./canvas.js";
 import { isEmbed, type Embed } from "./embed.js";
 import {
@@ -175,6 +176,16 @@ export type CommandContext<TOpt> = Lookups & {
   timeout(user: UserRef | string, seconds: number, reason?: string): Promise<void>;
   kick(user: UserRef | string, reason?: string): Promise<void>;
   ban(user: UserRef | string, options?: { seconds?: number; reason?: string }): Promise<void>;
+  unban(user: UserRef | string, reason?: string): Promise<void>;
+  addRole(user: UserRef | string, roleId: string, reason?: string): Promise<void>;
+  removeRole(user: UserRef | string, roleId: string, reason?: string): Promise<void>;
+  createChannel(options: CreateChannelOptions): Promise<CreatedChannel>;
+  setOverwrite(
+    channel: ChannelRef | string,
+    overwrite: ChannelOverwrite,
+    reason?: string
+  ): Promise<void>;
+  deleteChannel(channel: ChannelRef | string, reason?: string): Promise<void>;
   moveVoice(user: UserRef | string, channel: ChannelRef | string | null): Promise<void>;
   /** Bulk-delete 2-100 recent messages in a channel. */
   purge(channel: ChannelRef | string, count: number): Promise<number>;
@@ -590,6 +601,16 @@ export interface CommandRun<TOpt> extends CommandWorld {
     user: UserRef | string,
     options?: { seconds?: number; reason?: string }
   ) => Promise<void>;
+  unban?: (user: UserRef | string, reason?: string) => Promise<void>;
+  addRole?: (user: UserRef | string, roleId: string, reason?: string) => Promise<void>;
+  removeRole?: (user: UserRef | string, roleId: string, reason?: string) => Promise<void>;
+  createChannel?: (options: CreateChannelOptions) => Promise<CreatedChannel>;
+  setOverwrite?: (
+    channel: ChannelRef | string,
+    overwrite: ChannelOverwrite,
+    reason?: string
+  ) => Promise<void>;
+  deleteChannel?: (channel: ChannelRef | string, reason?: string) => Promise<void>;
   moveVoice?: (user: UserRef | string, channel: ChannelRef | string | null) => Promise<void>;
   purge?: (channel: ChannelRef | string, count: number) => Promise<number>;
   pin?: (channel: ChannelRef | string, messageId: string) => Promise<void>;
@@ -786,6 +807,48 @@ export async function runCommand<TOpt>(
       }
 
       await input.ban(user, options);
+    },
+    async unban(user: UserRef | string, reason?: string) {
+      if (!input.unban) {
+        throw new Error("[Draeven] This command cannot unban members.");
+      }
+
+      await input.unban(user, reason);
+    },
+    async addRole(user: UserRef | string, roleId: string, reason?: string) {
+      if (!input.addRole) {
+        throw new Error("[Draeven] This command cannot edit roles.");
+      }
+
+      await input.addRole(user, roleId, reason);
+    },
+    async removeRole(user: UserRef | string, roleId: string, reason?: string) {
+      if (!input.removeRole) {
+        throw new Error("[Draeven] This command cannot edit roles.");
+      }
+
+      await input.removeRole(user, roleId, reason);
+    },
+    async createChannel(options: CreateChannelOptions) {
+      if (!input.createChannel) {
+        throw new Error("[Draeven] This command cannot create channels.");
+      }
+
+      return input.createChannel(options);
+    },
+    async setOverwrite(channel: ChannelRef | string, overwrite: ChannelOverwrite, reason?: string) {
+      if (!input.setOverwrite) {
+        throw new Error("[Draeven] This command cannot edit channel permissions.");
+      }
+
+      await input.setOverwrite(channel, overwrite, reason);
+    },
+    async deleteChannel(channel: ChannelRef | string, reason?: string) {
+      if (!input.deleteChannel) {
+        throw new Error("[Draeven] This command cannot delete channels.");
+      }
+
+      await input.deleteChannel(channel, reason);
     },
     async moveVoice(user: UserRef | string, channel: ChannelRef | string | null) {
       if (!input.moveVoice) {

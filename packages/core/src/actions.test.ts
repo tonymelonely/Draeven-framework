@@ -40,3 +40,37 @@ test("kick uses the guild and user id", async () => {
   await actions!.kick({ id: "5" }, "bye");
   expect(kickMember).toHaveBeenCalledWith("99", "5", "bye");
 });
+
+test("roles, unban, and channels use the guild connection", async () => {
+  const addMemberRole = vi.fn().mockResolvedValue(undefined);
+  const removeMemberRole = vi.fn().mockResolvedValue(undefined);
+  const unbanMember = vi.fn().mockResolvedValue(undefined);
+  const createGuildChannel = vi.fn().mockResolvedValue({ id: "7", name: "tickets" });
+  const editChannelOverwrite = vi.fn().mockResolvedValue(undefined);
+  const deleteChannel = vi.fn().mockResolvedValue(undefined);
+  const actions = createActions("99", {
+    addMemberRole,
+    removeMemberRole,
+    unbanMember,
+    createGuildChannel,
+    editChannelOverwrite,
+    deleteChannel,
+  });
+
+  await actions!.addRole("5", "3", "join");
+  await actions!.removeRole({ id: "5" }, "3");
+  await actions!.unban("5", "appeal");
+  await expect(actions!.createChannel({ name: "tickets", kind: "category" })).resolves.toEqual({
+    id: "7",
+    name: "tickets",
+  });
+  await actions!.setOverwrite("8", { id: "99", type: 0, deny: "2048" }, "lock");
+  await actions!.deleteChannel("8", "closed");
+
+  expect(addMemberRole).toHaveBeenCalledWith("99", "5", "3", "join");
+  expect(removeMemberRole).toHaveBeenCalledWith("99", "5", "3", undefined);
+  expect(unbanMember).toHaveBeenCalledWith("99", "5", "appeal");
+  expect(createGuildChannel).toHaveBeenCalledWith("99", { name: "tickets", kind: "category" });
+  expect(editChannelOverwrite).toHaveBeenCalledWith("8", { id: "99", type: 0, deny: "2048" }, "lock");
+  expect(deleteChannel).toHaveBeenCalledWith("8", "closed");
+});

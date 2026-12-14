@@ -1,6 +1,6 @@
 # @draeven/bridge
 
-Optional bot↔dashboard bridge for Draeven: embedded desk UI, remote API (`bridge`), or UI-only desk that talks to a bot host.
+`@draeven/bridge` is **0.1.0**. Draeven Desk is the optional operations UI this package delivers: an embedded Desk, a remote API (`bridge`), or a UI-only Desk that talks to a bot host. The env name is `DASHBOARD`. The scaffold flag is `--with-dashboard`.
 
 ```bash
 npm install @draeven/bridge
@@ -95,7 +95,9 @@ Redirect URI must match the port you actually listen on (`DASHBOARD_PORT`, defau
 - **TLS:** set `BRIDGE_TLS_CERT` + `BRIDGE_TLS_KEY` for HTTPS on bridge or desk.
 - **Audit:** actions append to `.draeven/audit.jsonl` under the project root.
 
-The desk is an ops console for your bot — not a multi-tenant host.
+Draeven Desk manages the bot you run. It is not a multi-tenant host.
+
+`startDashboard` and `startDesk` join the same shutdown as `Start()`. Type `stop` and press Enter on a TTY, or send Ctrl+C / `SIGTERM`. Open SSE and keep-alive sockets are closed so shutdown can finish. Non-interactive hosts do not need to write to stdin.
 
 ## API surface (bridge)
 

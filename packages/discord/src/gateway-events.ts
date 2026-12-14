@@ -24,6 +24,8 @@ export interface GatewayMessage {
     readonly bot: boolean;
     readonly icon?: string;
   };
+  /** Role ids on the author, when the gateway included a member. */
+  readonly roleIds?: readonly string[];
 }
 
 export interface GatewayReady {
@@ -269,6 +271,15 @@ export function readGatewayMessage(data: unknown): GatewayMessage | undefined {
     return undefined;
   }
 
+  const member =
+    "member" in data && typeof data.member === "object" && data.member !== null
+      ? data.member
+      : undefined;
+  const roleIds =
+    member && "roles" in member && Array.isArray(member.roles)
+      ? member.roles.filter((roleId): roleId is string => typeof roleId === "string" && roleId.length > 0)
+      : undefined;
+
   return {
     id,
     channelId,
@@ -280,6 +291,7 @@ export function readGatewayMessage(data: unknown): GatewayMessage | undefined {
       ...(author.icon ? { icon: author.icon } : {}),
     },
     ...(stringField(data, "guild_id") ? { guildId: stringField(data, "guild_id") } : {}),
+    ...(roleIds && roleIds.length > 0 ? { roleIds } : {}),
   };
 }
 

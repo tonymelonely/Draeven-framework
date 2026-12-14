@@ -8,13 +8,15 @@ You normally use this through [`@draeven/core`](https://www.npmjs.com/package/@d
 npm install @draeven/discord
 ```
 
+`@draeven/discord` is **0.1.5**. `intentsFor(...events)` chooses bits from Draeven event names (`memberJoin`, `message`). `intentBits(...names)` ORs intent names (`guildMembers`, `messageContent`). Privileged intents still need the portal toggle.
+
 ```ts
-import { DiscordClient, intents, intentsFor } from "@draeven/discord";
+import { DiscordClient, intentBits, intentsFor } from "@draeven/discord";
 
 const client = new DiscordClient({
   token: process.env.DISCORD_TOKEN!,
-  // Prefer intentsFor("memberJoin", "message") when you wire BotEvents
-  intents: intents.guilds | intentsFor("memberJoin"),
+  intents: intentsFor("memberJoin", "message"),
+  // intents: intentBits("guilds", "guildMembers", "guildMessages", "messageContent"),
 });
 
 await client.start();

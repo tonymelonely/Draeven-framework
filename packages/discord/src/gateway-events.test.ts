@@ -18,9 +18,11 @@ test("reads member join and message payloads", () => {
       id: "10",
       channel_id: "11",
       content: "hi",
+      guild_id: "1",
       author: { id: "2", username: "tony", bot: false },
+      member: { roles: ["9", ""] },
     })
-  ).toMatchObject({ id: "10", content: "hi" });
+  ).toMatchObject({ id: "10", content: "hi", guildId: "1", roleIds: ["9"] });
 });
 
 test("reaction and voice readers accept Discord shapes", () => {

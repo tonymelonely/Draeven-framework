@@ -13,6 +13,7 @@ function mockBot(): Bot {
   };
 
   return {
+    id: "test-bot",
     get commands() {
       return [];
     },
@@ -25,6 +26,42 @@ function mockBot(): Bot {
       return () => undefined;
     },
     async send() {
+      throw new Error("not used");
+    },
+    async sendFile() {
+      throw new Error("not used");
+    },
+    async history() {
+      throw new Error("not used");
+    },
+    async timeout() {
+      throw new Error("not used");
+    },
+    async kick() {
+      throw new Error("not used");
+    },
+    async ban() {
+      throw new Error("not used");
+    },
+    async unban() {
+      throw new Error("not used");
+    },
+    async addRole() {
+      throw new Error("not used");
+    },
+    async removeRole() {
+      throw new Error("not used");
+    },
+    async createChannel() {
+      throw new Error("not used");
+    },
+    async setOverwrite() {
+      throw new Error("not used");
+    },
+    async deleteChannel() {
+      throw new Error("not used");
+    },
+    async deleteMessage() {
       throw new Error("not used");
     },
     onEvent() {
@@ -95,6 +132,38 @@ test("bridge rejects /api/status without secret and serves /api/health", async (
       headers: { Authorization: `Bearer ${secret}` },
     });
     expect(ok.status).toBe(200);
+  } finally {
+    await handle.stop();
+    await handle.stop();
+  }
+});
+
+test("stop closes an open SSE stream without hanging", async () => {
+  const root = await mkdtemp(join(tmpdir(), "draeven-bridge-sse-"));
+  roots.push(root);
+  const port = await freePort();
+  const secret = "test-bridge-secret";
+  const handle = await startDashboard({
+    bot: mockBot(),
+    root,
+    botToken: "invalid-token-for-tests",
+    kind: "bridge",
+    bridgeSecret: secret,
+    host: "127.0.0.1",
+    port,
+  });
+
+  try {
+    const stream = await fetch(`${handle.url}api/events`, {
+      headers: { Authorization: `Bearer ${secret}` },
+    });
+    expect(stream.status).toBe(200);
+    expect(stream.headers.get("content-type") ?? "").toContain("text/event-stream");
+
+    const started = Date.now();
+    await handle.stop();
+    expect(Date.now() - started).toBeLessThan(3000);
+    await stream.body?.cancel().catch(() => undefined);
   } finally {
     await handle.stop();
   }

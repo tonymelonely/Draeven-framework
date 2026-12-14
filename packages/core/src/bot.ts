@@ -29,6 +29,7 @@ import {
   intents,
   intentBits,
 } from "@draeven/discord";
+import type { ChannelOverwrite, CreateChannelOptions, CreatedChannel } from "./actions.js";
 import {
   assertCommands,
   buildReply,
@@ -77,6 +78,7 @@ import {
 import { watch as fsWatch } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { claimAlone, type AloneMode } from "./alone.js";
+import { onShutdown, type ConsoleMode } from "./console-stop.js";
 import { createActions } from "./actions.js";
 import { checkGates } from "./gates.js";
 import { frame } from "./strings.js";
@@ -126,6 +128,14 @@ export interface StartOptions {
    * true / omitted = 2000ms, false = off, or a custom delay in ms (500-2500).
    */
   autoDefer?: boolean | number;
+  /**
+   * Interactive `stop` command.
+   * - omitted or `"tty"`: read stdin only when it is a terminal
+   * - `true`: always read stdin
+   * - `false`: host owns stdin (CI, containers, piped input)
+   * SIGINT and SIGTERM still use the same shutdown either way.
+   */
+  console?: ConsoleMode;
 }
 export type { Presence, PresenceActivity, PresenceStatus, ActivityKind } from "@draeven/discord";
 export { intents, intentBits, intentsFor, eventIntents } from "@draeven/discord";
@@ -140,6 +150,7 @@ export interface BotSyncState {
 }
 
 export interface Bot {
+  readonly id: string;
   readonly commands: readonly LoadableCommand[];
   stop(): Promise<void>;
   /** Change gateway presence while the bot is running. */
@@ -153,6 +164,26 @@ export interface Bot {
     channel: { id: string } | string,
     message: string | Message | Embed | Row | Canvas | Poll | Layout
   ): Promise<void>;
+  /** Post a file, such as a ticket transcript. */
+  sendFile(
+    channel: { id: string } | string,
+    file: { name: string; bytes: Uint8Array; type: string; note?: string }
+  ): Promise<void>;
+  history(channelId: string): Promise<ChannelHistory>;
+  timeout(guildId: string, userId: string, seconds: number, reason?: string): Promise<void>;
+  kick(guildId: string, userId: string, reason?: string): Promise<void>;
+  ban(
+    guildId: string,
+    userId: string,
+    options?: { seconds?: number; reason?: string }
+  ): Promise<void>;
+  unban(guildId: string, userId: string, reason?: string): Promise<void>;
+  addRole(guildId: string, userId: string, roleId: string, reason?: string): Promise<void>;
+  removeRole(guildId: string, userId: string, roleId: string, reason?: string): Promise<void>;
+  createChannel(guildId: string, options: CreateChannelOptions): Promise<CreatedChannel>;
+  setOverwrite(channelId: string, overwrite: ChannelOverwrite, reason?: string): Promise<void>;
+  deleteChannel(channelId: string, reason?: string): Promise<void>;
+  deleteMessage(channelId: string, messageId: string, reason?: string): Promise<void>;
   onEvent<K extends GatewayEventName>(
     name: K,
     handler: (value: GatewayEvents[K]) => void | Promise<void>
@@ -214,6 +245,16 @@ export interface BotConnection {
     userId: string,
     options?: { seconds?: number; reason?: string }
   ): Promise<void>;
+  unbanMember?(guildId: string, userId: string, reason?: string): Promise<void>;
+  addMemberRole?(guildId: string, userId: string, roleId: string, reason?: string): Promise<void>;
+  removeMemberRole?(guildId: string, userId: string, roleId: string, reason?: string): Promise<void>;
+  createGuildChannel?(guildId: string, options: CreateChannelOptions): Promise<CreatedChannel>;
+  editChannelOverwrite?(
+    channelId: string,
+    overwrite: ChannelOverwrite,
+    reason?: string
+  ): Promise<void>;
+  deleteChannel?(channelId: string, reason?: string): Promise<void>;
   moveMemberVoice?(guildId: string, userId: string, channelId: string | null): Promise<void>;
   listRecentMessageIds?(channelId: string, limit: number): Promise<string[]>;
   purgeMessages?(channelId: string, messageIds: readonly string[]): Promise<void>;
@@ -293,18 +334,43 @@ export async function Start(options: StartOptions): Promise<Bot> {
     }
     );
 
+    let closed = false;
+    const shutdownBot = async () => {
+      if (closed) {
+        return;
+      }
+
+      closed = true;
+      await bot.stop();
+      await lock.release();
+    };
+    const unregister = onShutdown(shutdownBot, { console: options.console });
+
     return {
+      id: bot.id,
       get commands() {
         return bot.commands;
       },
       async stop() {
-        await bot.stop();
-        await lock.release();
+        unregister();
+        await shutdownBot();
       },
       setPresence: bot.setPresence.bind(bot),
       syncState: bot.syncState.bind(bot),
       onSync: bot.onSync.bind(bot),
       send: bot.send.bind(bot),
+      sendFile: bot.sendFile.bind(bot),
+      history: bot.history.bind(bot),
+      timeout: bot.timeout.bind(bot),
+      kick: bot.kick.bind(bot),
+      ban: bot.ban.bind(bot),
+      unban: bot.unban.bind(bot),
+      addRole: bot.addRole.bind(bot),
+      removeRole: bot.removeRole.bind(bot),
+      createChannel: bot.createChannel.bind(bot),
+      setOverwrite: bot.setOverwrite.bind(bot),
+      deleteChannel: bot.deleteChannel.bind(bot),
+      deleteMessage: bot.deleteMessage.bind(bot),
       onEvent: bot.onEvent.bind(bot),
       onMemberJoin: bot.onMemberJoin.bind(bot),
       onMemberLeave: bot.onMemberLeave.bind(bot),
@@ -509,6 +575,7 @@ export async function startBot(
   );
 
   const syncListeners = new Set<(state: BotSyncState) => void>();
+  let stopped = false;
   const syncState: BotSyncState = {
     watch: options.watch === true,
     commandCount: live.commands.length,
@@ -566,6 +633,7 @@ export async function startBot(
   }
 
   return {
+    id: bot.id,
     get commands() {
       return live.commands;
     },
@@ -586,6 +654,12 @@ export async function startBot(
       };
     },
     async stop() {
+      if (stopped) {
+        return;
+      }
+
+      stopped = true;
+
       for (const stop of stopWatchers) {
         stop();
       }
@@ -621,6 +695,99 @@ export async function startBot(
       }
 
       await client.sendMessage(channelId, toOutgoing(reply));
+    },
+    async sendFile(channel, file) {
+      if (!client.sendMessage) {
+        throw new Error("[Draeven] This connection cannot send channel messages.");
+      }
+
+      const channelId = typeof channel === "string" ? channel.trim() : channel.id.trim();
+
+      if (!channelId) {
+        throw new Error("[Draeven] sendFile() needs a channel.");
+      }
+
+      if (!file.name.trim() || file.bytes.byteLength < 1) {
+        throw new Error("[Draeven] sendFile() needs a name and bytes.");
+      }
+
+      await client.sendMessage(channelId, {
+        ...(file.note?.trim() ? { content: file.note.trim().slice(0, 2000) } : { content: file.name }),
+        files: [{ filename: file.name, bytes: file.bytes, type: file.type }],
+      });
+    },
+    history(channelId) {
+      return client.readHistory(channelId);
+    },
+    async timeout(guildId, userId, seconds, reason) {
+      if (!client.timeoutMember) {
+        throw new Error("[Draeven] This connection cannot timeout members.");
+      }
+
+      await client.timeoutMember(guildId, userId, seconds, reason);
+    },
+    async kick(guildId, userId, reason) {
+      if (!client.kickMember) {
+        throw new Error("[Draeven] This connection cannot kick members.");
+      }
+
+      await client.kickMember(guildId, userId, reason);
+    },
+    async ban(guildId, userId, options) {
+      if (!client.banMember) {
+        throw new Error("[Draeven] This connection cannot ban members.");
+      }
+
+      await client.banMember(guildId, userId, options);
+    },
+    async unban(guildId, userId, reason) {
+      if (!client.unbanMember) {
+        throw new Error("[Draeven] This connection cannot unban members.");
+      }
+
+      await client.unbanMember(guildId, userId, reason);
+    },
+    async addRole(guildId, userId, roleId, reason) {
+      if (!client.addMemberRole) {
+        throw new Error("[Draeven] This connection cannot edit roles.");
+      }
+
+      await client.addMemberRole(guildId, userId, roleId, reason);
+    },
+    async removeRole(guildId, userId, roleId, reason) {
+      if (!client.removeMemberRole) {
+        throw new Error("[Draeven] This connection cannot edit roles.");
+      }
+
+      await client.removeMemberRole(guildId, userId, roleId, reason);
+    },
+    async createChannel(guildId, options) {
+      if (!client.createGuildChannel) {
+        throw new Error("[Draeven] This connection cannot create channels.");
+      }
+
+      return client.createGuildChannel(guildId, options);
+    },
+    async setOverwrite(channelId, overwrite, reason) {
+      if (!client.editChannelOverwrite) {
+        throw new Error("[Draeven] This connection cannot edit channel permissions.");
+      }
+
+      await client.editChannelOverwrite(channelId, overwrite, reason);
+    },
+    async deleteChannel(channelId, reason) {
+      if (!client.deleteChannel) {
+        throw new Error("[Draeven] This connection cannot delete channels.");
+      }
+
+      await client.deleteChannel(channelId, reason);
+    },
+    async deleteMessage(channelId, messageId, reason) {
+      if (!client.deleteChannelMessage) {
+        throw new Error("[Draeven] This connection cannot delete channel messages.");
+      }
+
+      await client.deleteChannelMessage(channelId, messageId, reason);
     },
     onEvent(name, handler) {
       if (client.onEvent) {
@@ -787,6 +954,12 @@ export async function answerCommand(
             timeout: actions.timeout,
             kick: actions.kick,
             ban: actions.ban,
+            unban: actions.unban,
+            addRole: actions.addRole,
+            removeRole: actions.removeRole,
+            createChannel: actions.createChannel,
+            setOverwrite: actions.setOverwrite,
+            deleteChannel: actions.deleteChannel,
             moveVoice: actions.moveVoice,
             purge: actions.purge,
             pin: actions.pin,
@@ -1621,6 +1794,16 @@ async function answerUse(
           ...(guild ? { guild } : {}),
           ...(use.messageId ? { messageId: use.messageId } : {}),
           ...(use.channelId ? { channel: { id: use.channelId, name: use.channelId } } : {}),
+          ...(use.roleIds && use.roleIds.length > 0
+            ? {
+                members: {
+                  [use.author.id]: {
+                    id: use.author.id,
+                    roles: use.roleIds.map((id) => ({ id, name: id })),
+                  },
+                },
+              }
+            : {}),
         })
       : { text: "Received." };
 

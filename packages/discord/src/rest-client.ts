@@ -484,6 +484,145 @@ export class DiscordRestClient {
     });
   }
 
+  async unbanMember(guildId: string, userId: string, reason?: string): Promise<void> {
+    await this.send(`/guilds/${encodeURIComponent(guildId)}/bans/${encodeURIComponent(userId)}`, {
+      method: "DELETE",
+      authorize: true,
+      ...(reason ? { reason } : {}),
+    });
+  }
+
+  async addMemberRole(
+    guildId: string,
+    userId: string,
+    roleId: string,
+    reason?: string
+  ): Promise<void> {
+    await this.send(
+      `/guilds/${encodeURIComponent(guildId)}/members/${encodeURIComponent(userId)}/roles/${encodeURIComponent(roleId)}`,
+      {
+        method: "PUT",
+        authorize: true,
+        ...(reason ? { reason } : {}),
+      }
+    );
+  }
+
+  async removeMemberRole(
+    guildId: string,
+    userId: string,
+    roleId: string,
+    reason?: string
+  ): Promise<void> {
+    await this.send(
+      `/guilds/${encodeURIComponent(guildId)}/members/${encodeURIComponent(userId)}/roles/${encodeURIComponent(roleId)}`,
+      {
+        method: "DELETE",
+        authorize: true,
+        ...(reason ? { reason } : {}),
+      }
+    );
+  }
+
+  async createGuildChannel(
+    guildId: string,
+    options: {
+      name: string;
+      kind?: "text" | "category";
+      parentId?: string;
+      topic?: string;
+      overwrites?: readonly {
+        id: string;
+        type: 0 | 1;
+        allow?: string;
+        deny?: string;
+      }[];
+      reason?: string;
+    }
+  ): Promise<{ id: string; name: string }> {
+    const name = options.name.trim().slice(0, 100);
+
+    if (!name) {
+      throw new Error("[Draeven Discord] A channel needs a name.");
+    }
+
+    const kind = options.kind ?? "text";
+
+    if (kind !== "text" && kind !== "category") {
+      throw new Error("[Draeven Discord] Channel kind must be text or category.");
+    }
+
+    const body: Record<string, unknown> = {
+      name,
+      type: kind === "category" ? 4 : 0,
+    };
+
+    if (options.parentId?.trim()) {
+      body.parent_id = options.parentId.trim();
+    }
+
+    if (options.topic?.trim()) {
+      body.topic = options.topic.trim().slice(0, 1024);
+    }
+
+    if (options.overwrites && options.overwrites.length > 0) {
+      body.permission_overwrites = options.overwrites.map((entry) => ({
+        id: entry.id,
+        type: entry.type,
+        allow: entry.allow ?? "0",
+        deny: entry.deny ?? "0",
+      }));
+    }
+
+    const created = await this.send(`/guilds/${encodeURIComponent(guildId)}/channels`, {
+      method: "POST",
+      authorize: true,
+      body: JSON.stringify(body),
+      ...(options.reason ? { reason: options.reason } : {}),
+    });
+
+    if (typeof created !== "object" || created === null || !("id" in created)) {
+      throw new Error("[Draeven Discord] Discord returned an invalid channel.");
+    }
+
+    const id = typeof created.id === "string" ? created.id : "";
+    const createdName = "name" in created && typeof created.name === "string" ? created.name : name;
+
+    if (!id) {
+      throw new Error("[Draeven Discord] Discord returned an invalid channel.");
+    }
+
+    return { id, name: createdName };
+  }
+
+  async editChannelOverwrite(
+    channelId: string,
+    overwrite: { id: string; type: 0 | 1; allow?: string; deny?: string },
+    reason?: string
+  ): Promise<void> {
+    await this.send(
+      `/channels/${encodeURIComponent(channelId)}/permissions/${encodeURIComponent(overwrite.id)}`,
+      {
+        method: "PUT",
+        authorize: true,
+        body: JSON.stringify({
+          type: overwrite.type,
+          allow: overwrite.allow ?? "0",
+          deny: overwrite.deny ?? "0",
+        }),
+        ...(reason ? { reason } : {}),
+      }
+    );
+  }
+
+  async deleteChannel(channelId: string, reason?: string): Promise<void> {
+    await this.send(`/channels/${encodeURIComponent(channelId)}`, {
+      method: "DELETE",
+      authorize: true,
+      ...(reason ? { reason } : {}),
+    });
+  }
+
   async banMember(
     guildId: string,
     userId: string,

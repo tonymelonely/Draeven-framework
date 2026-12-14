@@ -5,11 +5,11 @@ Run before a release or after large desk/bridge changes. Mark each item when it 
 ## Bot (core)
 
 - [ ] `pnpm install && pnpm build && pnpm test` passes in the monorepo
-- [ ] Fresh scaffold: `npm create draeven@latest /tmp/smoke-bot` (or `pnpm --filter create-draeven exec node dist/cli.js init …`)
+- [ ] Fresh scaffold: `npm create draeven@latest /tmp/smoke-bot` (or `node packages/create/dist/cli.js init …`). Explicit form: `npm create draeven@latest -- init /tmp/smoke-bot`
 - [ ] Set `DISCORD_TOKEN` (+ optional `DISCORD_GUILD_ID`), `pnpm start`
 - [ ] Bot comes online; `/ping` replies `pong`
 - [ ] A command with a button (or testbot `panel`) — click works within the collector window
-- [ ] Type `stop` (or Ctrl+C) — process exits within a few seconds (no hang after `Stopping…`)
+- [ ] Type `stop` and press Enter (or Ctrl+C / SIGTERM) — process exits within a few seconds (one `[Draeven] Stopping gracefully...` line)
 
 ## Desk / bridge (optional)
 
@@ -23,7 +23,7 @@ Run before a release or after large desk/bridge changes. Mark each item when it 
 
 - Prefer a private test guild; do not commit `.env`.
 - If slash commands are missing, confirm invite scopes and guild id sync.
-- On Windows, prefer typing `stop` in the bot console (or Ctrl+C in a real TTY). A non-TTY `SIGTERM` may exit without printing `Stopping…`.
+- On Windows, macOS, and Linux, type `stop` in an interactive terminal, or press Ctrl+C. `SIGTERM` uses the same shutdown. A non-TTY process does not read stdin.
 
 ## Last automated pass
 

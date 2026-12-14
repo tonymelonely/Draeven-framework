@@ -116,14 +116,18 @@ export class GatewayTransport {
     this.socket.send(message);
   }
 
-  /* Close the connection cleanly */
+  /* Close the connection cleanly. Drop listeners first so a late close or message cannot reach a newer session. */
   async close(): Promise<void> {
     const socket = this.socket;
     this.socket = null;
+    this.messageHandlers.clear();
+    this.errorHandlers.clear();
 
     if (!socket || socket.readyState === WebSocket.CLOSED) {
       return;
     }
+
+    socket.removeAllListeners();
 
     if (socket.readyState === WebSocket.CONNECTING) {
       socket.terminate();
